@@ -18,4 +18,4 @@
   <img src="./assets/little-worm-light.gif" alt="A green worm exploring quiet days between pink contributions">
 </picture>
 
-<p align="center">💌 <a href="mailto:your.email@example.com">Ruba.alsaedi0@gmail.com</a></p>
+<p align="center">💌 <a href="mailto:your.email@example.com">your.email@example.com</a></p>
