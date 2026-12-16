@@ -1,0 +1,131 @@
+name: Little Worm
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 21 * * *'
+  push:
+    paths: ['.github/workflows/little-worm.yml']
+permissions:
+  contents: write
+concurrency: little-worm
+jobs:
+  animate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.ref_name == github.event.repository.default_branch
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Read contribution calendar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api graphql -f login="$GITHUB_REPOSITORY_OWNER" -f query='
+            query($login: String!) {
+              user(login: $login) {
+                contributionsCollection {
+                  contributionCalendar {
+                    weeks { contributionDays { date weekday contributionCount } }
+                  }
+                }
+              }
+            }' > calendar.json
+      - name: Draw both themes
+        run: |
+          python -m pip install 'Pillow>=11,<13'
+          python - <<'PY'
+          from collections import deque
+          from datetime import datetime, timedelta, timezone
+          from pathlib import Path
+          import json
+          from PIL import Image, ImageDraw
+
+          def farthest(start, free):
+              queue = deque([start])
+              parent = {start: None}
+              while queue:
+                  p = x, y = queue.popleft()
+                  for q in ((x+1,y),(x-1,y),(x,y+1),(x,y-1)):
+                      if q in free and q not in parent:
+                          parent[q] = p
+                          queue.append(q)
+              return p, parent
+
+          def route(free):
+              # Two breadth-first searches per island. Never bridge a busy day.
+              best = []
+              free = set(free)
+              while free:
+                  end, seen = farthest(min(free), free)
+                  p, parent = farthest(end, free)
+                  free.difference_update(seen)
+                  path = []
+                  while p is not None:
+                      path.append(p)
+                      p = parent[p]
+                  if len(path) > len(best):
+                      best = path
+              return best
+
+          def positions(path):
+              points = [(20+18*x,20+18*y) for x,y in path]
+              if len(points)<2:
+                  yield points
+                  return
+              for seq in (points, points[::-1]):
+                  trail = [seq[0]]
+                  for (x,y),(u,v) in zip(seq,seq[1:]):
+                      for step in ((x+(u-x)//2,y+(v-y)//2),(u,v)):
+                          trail.append(step)
+                          yield trail[::-2][:7]
+                  for length in range(min(7,len(seq))-1,0,-1):
+                      yield trail[::-2][:length]
+
+          def render(cells,width,theme,colors):
+              base = Image.new('RGB',(18*width+22,148),colors[0])
+              draw = ImageDraw.Draw(base)
+              for (a,b),value in cells.items():
+                  x,y = 20+18*a,20+18*b
+                  draw.rounded_rectangle((x-7,y-7,x+7,y+7),3,colors[value+1])
+              path = route(p for p,v in cells.items() if not v)
+              frames = []
+              for body in positions(path):
+                  frame = base.copy()
+                  d = ImageDraw.Draw(frame)
+                  for i in reversed(range(len(body))):
+                      x,y = body[i]
+                      r = 7-i//2
+                      if i:
+                          d.line([body[i],body[i-1]],'#97df85',6)
+                      d.ellipse((x-r,y-r,x+r,y+r),'#c7ffa1' if i%2==0 else '#97df85','#65b958')
+                  if body:
+                      x,y = body[0]
+                      for k in (-3,3):
+                          d.ellipse((x+k-1,y-2,x+k+1,y),'#183422')
+                      d.arc((x-2,y,x+2,y+3),0,180,'#183422')
+                  frames.append(frame.convert('P',palette=Image.Palette.ADAPTIVE))
+              frames[0].save('assets/little-worm-'+theme+'.gif',save_all=True,
+                             append_images=frames[1:],duration=70,loop=0)
+
+          weeks = json.loads(Path('calendar.json').read_text())['data']['user']['contributionsCollection']['contributionCalendar']['weeks']
+          today = datetime.now(timezone(timedelta(hours=3))).date().isoformat()
+          counts = {(i,d['weekday']):d['contributionCount'] for i,w in enumerate(weeks)
+                    for d in w['contributionDays'] if d['date']<=today}
+          if not counts:
+              raise ValueError('No calendar data received')
+          cells = {p: min(4,n.bit_length()) for p,n in counts.items()}
+          Path('assets').mkdir(exist_ok=True)
+          render(cells,len(weeks),'dark','#0d1117 #222831 #77314f #a63a68 #d95388 #ff91b7'.split())
+          render(cells,len(weeks),'light','#ffffff #eeeef2 #ffcee0 #ff91b7 #e95188 #a82058'.split())
+          PY
+      - name: Save only the two animations
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- assets/little-worm-{dark,light}.gif
+          if ! git diff --cached --quiet; then
+            git commit -m 'Refresh Little Worm'
+            git push
+          fi
