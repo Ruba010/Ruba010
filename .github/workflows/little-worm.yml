@@ -53,79 +53,44 @@ jobs:
                           queue.append(q)
               return p, parent
 
-          def route(free):
-              # Two breadth-first searches per island. Never bridge a busy day.
-              best = []
-              free = set(free)
-              while free:
-                  end, seen = farthest(min(free), free)
-                  p, parent = farthest(end, free)
-                  free.difference_update(seen)
-                  path = []
-                  while p is not None:
-                      path.append(p)
-                      p = parent[p]
-                  if len(path) > len(best):
-                      best = path
-              return best
-
-          def positions(path):
-              points = [(20+18*x,20+18*y) for x,y in path]
-              if len(points)<2:
-                  yield points
-                  return
-              for seq in (points, points[::-1]):
-                  trail = [seq[0]]
-                  for (x,y),(u,v) in zip(seq,seq[1:]):
-                      for step in ((x+(u-x)//2,y+(v-y)//2),(u,v)):
-                          trail.append(step)
-                          yield trail[::-2][:7]
-                  for length in range(min(7,len(seq))-1,0,-1):
-                      yield trail[::-2][:length]
-
-          def render(cells,width,theme,colors):
-              base = Image.new('RGB',(18*width+22,148),colors[0])
-              draw = ImageDraw.Draw(base)
-              for (a,b),value in cells.items():
-                  x,y = 20+18*a,20+18*b
-                  draw.rounded_rectangle((x-7,y-7,x+7,y+7),3,colors[value+1])
-              path = route(p for p,v in cells.items() if not v)
-              frames = []
-              for body in positions(path):
-                  frame = base.copy()
-                  d = ImageDraw.Draw(frame)
-                  for i in reversed(range(len(body))):
-                      x,y = body[i]
-                      r = 7-i//2
-                      if i:
-                          d.line([body[i],body[i-1]],'#97df85',6)
-                      d.ellipse((x-r,y-r,x+r,y+r),'#c7ffa1' if i%2==0 else '#97df85','#65b958')
-                  if body:
-                      x,y = body[0]
-                      for k in (-3,3):
-                          d.ellipse((x+k-1,y-2,x+k+1,y),'#183422')
-                      d.arc((x-2,y,x+2,y+3),0,180,'#183422')
-                  frames.append(frame.convert('P',palette=Image.Palette.ADAPTIVE))
-              frames[0].save('assets/little-worm-'+theme+'.gif',save_all=True,
-                             append_images=frames[1:],duration=70,loop=0)
-
-          weeks = json.loads(Path('calendar.json').read_text())['data']['user']['contributionsCollection']['contributionCalendar']['weeks']
-          today = datetime.now(timezone(timedelta(hours=3))).date().isoformat()
-          counts = {(i,d['weekday']):d['contributionCount'] for i,w in enumerate(weeks)
-                    for d in w['contributionDays'] if d['date']<=today}
-          if not counts:
-              raise ValueError('No calendar data received')
-          cells = {p: min(4,n.bit_length()) for p,n in counts.items()}
-          Path('assets').mkdir(exist_ok=True)
-          render(cells,len(weeks),'dark','#0d1117 #222831 #77314f #a63a68 #d95388 #ff91b7'.split())
-          render(cells,len(weeks),'light','#ffffff #eeeef2 #ffcee0 #ff91b7 #e95188 #a82058'.split())
-          PY
-      - name: Save only the two animations
-        run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -- assets/little-worm-{dark,light}.gif
-          if ! git diff --cached --quiet; then
-            git commit -m 'Refresh Little Worm'
-            git push
-          fi
+          def routes(free):
+              """Plan a fresh walk in each usable connected area."""
+              import random
+              rng = random.Random(today)
+              unseen = set(free)
+              areas = []
+              while unseen:
+                  _, seen = farthest(min(unseen), unseen)
+                  unseen.difference_update(seen)
+                  areas.append(set(seen))
+              if not areas:
+                  return []
+              areas.sort(key=len, reverse=True)
+              if len(areas[0]) == 1:
+                  return [[rng.choice(sorted(free))]]
+              plans = []
+              for area in areas[:4]:
+                  if len(area)<2 or (plans and len(area)<max(4,len(areas[0])//9)):
+                      break
+                  # Start with a long guaranteed safe path, even in a narrow corridor.
+                  a,_ = farthest(min(area),area)
+                  b,parent = farthest(a,area)
+                  best = []
+                  while b is not None:
+                      best.append(b)
+                      b = parent[b]
+                  def score(path):
+                      turns = sum(p[0]!=r[0] and p[1]!=r[1] for p,r in zip(path,path[2:]))
+                      return len(set(path)) + .28*turns - .5*(len(path)-len(set(path)))
+                  top = score(best)
+                  edges = sorted(p for p in area if sum((p[0]+dx,p[1]+dy) in area
+                                 for dx,dy in ((1,0),(-1,0),(0,1),(0,-1))) <= 2)
+                  for attempt in range(14):
+                      start = rng.choice(edges or sorted(area)) if attempt>1 else best[0]
+                      walk = [start]
+                      visited = {start}
+                      while len(walk)<min(150,len(area)*2):
+                          # Exclude the body. If a dead end blocks escape, turn around
+                          # by retracting instead of crossing active cells.
+                          available = area-set(walk[-9:-1])
+                          _, parent = farthest(walk[-1],available)
