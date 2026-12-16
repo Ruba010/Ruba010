@@ -16,7 +16,7 @@
 
 **Tools** · Git · GitHub · VS Code · Google Colab
 
-### 🐛 My Coding Garden
+### My Coding Journey 🌱
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/little-worm-dark.gif">
