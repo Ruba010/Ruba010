@@ -23,4 +23,4 @@
   <img src="./assets/little-worm-light.gif" width="100%" alt="A green worm wandering between pink contribution squares">
 </picture>
 
-<p align="center"><a href="mailto:your.email@example.com">Ruba.alsaedi0@gmail.com</a></p>
+<p align="center">✉️<a href="mailto:your.email@example.com">Ruba.alsaedi0@gmail.com</a></p>
